@@ -1,0 +1,30 @@
+# On every merge to main: test, then, if what people run has changed, tag the commit v1.x.y and move
+# v1 to it. People on @v1 get it on their next run. A change that breaks existing workflows must not
+# go to main this way: it needs a v2.
+name: release
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  tag:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Move v1
+        shell: bash
+        run: .github/scripts/release.sh

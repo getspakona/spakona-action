@@ -1,0 +1,12 @@
+# Newer versions of the actions used in action.yml and .github/workflows, once a week.
+# The spakona version itself is handled by .github/workflows/weekly-update.yml.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ["*"]

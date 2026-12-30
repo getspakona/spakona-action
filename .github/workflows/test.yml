@@ -1,40 +1,60 @@
 name: test
 on:
   push:
+    branches-ignore: [main]  # main is tested by release.yml, before v1 moves
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: spakona version to test. Default is the one in action.yml.
+        type: string
+        default: ""
 
-# Installs spakona from its public repository until 0.1.0 is on PyPI. After the release, change the
-# fallback to 'spakona==0.1.0'. The repository variable SPAKONA_PACKAGE overrides it either way.
+permissions:
+  contents: read
+
 env:
-  SPAKONA_PACKAGE: ${{ vars.SPAKONA_PACKAGE || 'spakona==0.1.0' }}
   BASELINE_SPEC: https://raw.githubusercontent.com/stripe/openapi/v1610/openapi/spec3.sdk.json
   LATEST_SPEC: https://raw.githubusercontent.com/stripe/openapi/v1620/openapi/spec3.sdk.json
 
 jobs:
   stripe-basil:
+    name: ${{ matrix.case }}, baseline from ${{ matrix.baseline }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - case: broken
-            expected: "2"
-          - case: fixed
-            expected: "0"
+        case: [broken, fixed]
+        # People keep the baseline they saved when they set the action up, so the oldest must still work.
+        baseline: [oldest, current]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
 
-      - name: Prepare fixture (${{ matrix.case }})
+      - name: Choose the spakona version
         shell: bash
+        env:
+          WANTED: ${{ inputs.version }}
+        run: |
+          if [[ -n "$WANTED" ]]; then .github/scripts/spakona-version.sh set "$WANTED"; fi
+          echo "SPAKONA_CURRENT=$(.github/scripts/spakona-version.sh get)" >> "$GITHUB_ENV"
+
+      - name: Prepare fixture
+        shell: bash
+        env:
+          CASE: ${{ matrix.case }}
+          BASELINE: ${{ matrix.baseline }}
         run: |
           mkdir -p test/fixture/src
-          cp "test/${{ matrix.case }}.ts" test/fixture/src/billing.ts
+          cp "test/$CASE.ts" test/fixture/src/billing.ts
+          version="$SPAKONA_CURRENT"
+          if [[ "$BASELINE" == oldest ]]; then version=0.1.0; fi
           python3 -m venv "$RUNNER_TEMP/baseline-venv"
-          "$RUNNER_TEMP/baseline-venv/bin/pip" install --quiet "$SPAKONA_PACKAGE"
+          "$RUNNER_TEMP/baseline-venv/bin/pip" install --quiet "spakona==$version"
           "$RUNNER_TEMP/baseline-venv/bin/spakona" baseline --repo test/fixture --name stripe \
             --provider stripe --spec "$BASELINE_SPEC"
 
+      # No `version` or `package` here: this tests what people get by default.
       - name: Run the action
         id: spakona
         continue-on-error: true
@@ -43,15 +63,16 @@ jobs:
           baseline: stripe
           latest: ${{ env.LATEST_SPEC }}
           working-directory: test/fixture
-          package: ${{ env.SPAKONA_PACKAGE }}
 
-      - name: Expect exit code ${{ matrix.expected }}
+      - name: Check the version, exit code and report
         shell: bash
         env:
           GOT: ${{ steps.spakona.outputs.exit-code }}
-          WANT: ${{ matrix.expected }}
+          WANT: ${{ matrix.case == 'broken' && '2' || '0' }}
           REPORT: ${{ steps.spakona.outputs.report-json }}
         run: |
-          echo "exit code: $GOT (want $WANT)"
+          installed="$("$RUNNER_TEMP/spakona-venv/bin/python" -m pip show spakona | sed -n 's/^Version: //p')"
+          echo "spakona $installed (want $SPAKONA_CURRENT), exit code $GOT (want $WANT)"
+          test "$installed" = "$SPAKONA_CURRENT"
           test "$GOT" = "$WANT"
           test -s "$REPORT"

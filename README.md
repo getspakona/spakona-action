@@ -70,9 +70,11 @@ Not failed by default, though listed in the report: findings on fields your code
 | `working-directory` | `.` | Repository root to scan |
 | `args` | | Extra `spakona check` flags, e.g. `--fail-on-deprecation --fail-on-nested` |
 | `summary` | `true` | Write the report to the job summary |
-| `version` | `0.1.0` | spakona version to install from PyPI |
+| `version` | `0.1.3` | spakona version to install from PyPI |
 | `package` | | Advanced: a pip requirement to install instead, e.g. a wheel or `git+https://` URL |
 | `python-version` | `3.12` | Python for spakona (3.11+). Installed in its own virtualenv; your job's Python isn't changed |
+
+`@v1` follows spakona: a weekly check tests each new release with this action before it becomes the default. A newer version can find breaks the old one missed, so to change version only when you choose, set `version`.
 
 ## Outputs
 
