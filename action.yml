@@ -40,7 +40,7 @@ inputs:
   version:
     description: spakona version to install from PyPI.
     required: false
-    default: "0.1.0"
+    default: "0.1.3"
   package:
     description: Advanced. A pip requirement to install instead of spakona==VERSION, e.g. a wheel URL or git+https:// URL.
     required: false

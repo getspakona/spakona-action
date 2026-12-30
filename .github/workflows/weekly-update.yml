@@ -1,0 +1,80 @@
+# Every Monday: if PyPI has a newer spakona than action.yml, test the action with it and open a pull
+# request. Merging that pull request releases it (release.yml). Newer versions of the actions used
+# here, such as actions/setup-python, come from Dependabot (.github/dependabot.yml).
+#
+# Needs Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
+name: weekly update
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-update
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    outputs:
+      current: ${{ steps.versions.outputs.current }}
+      latest: ${{ steps.versions.outputs.latest }}
+      update: ${{ steps.versions.outputs.update }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: versions
+        shell: bash
+        run: |
+          current="$(.github/scripts/spakona-version.sh get)"
+          latest="$(.github/scripts/spakona-version.sh latest)"
+          update=false
+          if .github/scripts/spakona-version.sh newer "$current" "$latest"; then update=true; fi
+          printf 'current=%s\nlatest=%s\nupdate=%s\n' "$current" "$latest" "$update" | tee -a "$GITHUB_OUTPUT"
+
+  test:
+    needs: look
+    if: needs.look.outputs.update == 'true'
+    uses: ./.github/workflows/test.yml
+    with:
+      version: ${{ needs.look.outputs.latest }}
+
+  pull-request:
+    needs: [look, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Open or refresh the pull request
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT: ${{ needs.look.outputs.current }}
+          LATEST: ${{ needs.look.outputs.latest }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          branch=weekly/spakona-version
+          title="Install spakona $LATEST by default"
+          body="PyPI has spakona $LATEST; the action still installs $CURRENT. The self-test passed with $LATEST in [this run]($RUN_URL), including with a baseline saved by 0.1.0. GitHub doesn't start the usual checks on a pull request opened by a workflow, so that run is the test result.
+
+          What changed in spakona: https://github.com/getspakona/spakona/blob/main/CHANGELOG.md
+
+          Merging this moves the \`v1\` tag, so everyone on \`@v1\` gets $LATEST on their next run."
+
+          .github/scripts/spakona-version.sh set "$LATEST"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --create "$branch"
+          git commit --quiet --message "$title" -- action.yml README.md
+          git push --force origin "$branch"
+
+          number="$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "$number" ]]; then
+            gh pr edit "$number" --title "$title" --body "$body"
+          elif ! gh pr create --base main --head "$branch" --title "$title" --body "$body"; then
+            echo "::error::Couldn't open the pull request. Turn on Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests', or open it from the $branch branch."
+            exit 1
+          fi
